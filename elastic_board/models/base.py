@@ -13,10 +13,22 @@
 
 """ORM mappings for the pre-created elastic dashboard MySQL tables."""
 
+import time
+
+from sqlalchemy import BigInteger, Column
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
+
+
+def unix_seconds():
+    return int(time.time())
+
+
+class AuditTimestamps:
+    created_at = Column(BigInteger, nullable=False, default=unix_seconds)
+    updated_at = Column(BigInteger, nullable=False, default=unix_seconds, onupdate=unix_seconds)
 
 
 def identifier():

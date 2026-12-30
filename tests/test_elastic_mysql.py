@@ -193,6 +193,9 @@ def test_orm_models_compile_to_existing_mysql_schema():
     for name in ("submitted_at", "completed_at", "platform_submitted_at", "platform_completed_at",
                  "lifecycle_observed_at", "queue_seconds"):
         assert f"{name} BIGINT" in job_ddl
+    for ddl in (job_ddl, event_ddl, baseline_ddl):
+        assert "created_at BIGINT NOT NULL" in ddl
+        assert "updated_at BIGINT NOT NULL" in ddl
     assert "occurred_at BIGINT NOT NULL" in event_ddl
     for name in ("period_start", "period_end", "created_at"):
         assert f"{name} BIGINT" in baseline_ddl
@@ -221,6 +224,9 @@ def test_orm_models_compile_to_existing_mysql_schema():
     query = str(session.scalars.call_args.args[0].compile(dialect=dialect))
     assert "ON DUPLICATE KEY UPDATE uid = jobs.uid" in upsert
     assert "FOR UPDATE" in query
+    create, update = upsert.split("ON DUPLICATE KEY UPDATE")
+    for field in ("created_at", "updated_at"):
+        assert field in create and field not in update
 
 
 def test_orm_round_trip_updates_ordering_and_rollback(store, mysql_engine):
@@ -278,3 +284,25 @@ def test_mysql_baseline_snapshot_round_trip(store):
     assert store.baselines(cluster, "disabled", "共享资源池") == [snapshot]
     assert store.baselines(cluster.upper(), "disabled", "共享资源池") == []
     assert store.baselines(cluster, "enabled", "共享资源池") == []
+
+
+def test_job_audit_timestamps(monkeypatch):
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.connection.driver_connection.create_collation(
+            "utf8mb4_bin", lambda a, b: (a > b) - (a < b)
+        )
+        ElasticJob.__table__.create(conn)
+        with sessionmaker(bind=conn)() as session:
+            with monkeypatch.context() as patch:
+                patch.setattr("elastic_board.models.base.time.time", lambda: 100)
+                job = ElasticJob(uid="job", name="job", cluster="c", namespace="n")
+                session.add(job)
+                session.flush()
+                assert (job.created_at, job.updated_at) == (100, 100)
+                patch.setattr("elastic_board.models.base.time.time", lambda: 150)
+                job.status = "running"
+                session.flush()
+                session.refresh(job)
+                assert (job.created_at, job.updated_at) == (100, 150)
+                assert not {"created_at", "updated_at"} & job.to_dict().keys()

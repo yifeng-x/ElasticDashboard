@@ -18,10 +18,10 @@ from sqlalchemy import (
     String,
 )
 
-from .base import Base, identifier
+from .base import AuditTimestamps, Base, identifier
 
 
-class ElasticJob(Base):
+class ElasticJob(AuditTimestamps, Base):
     __tablename__ = "jobs"
     __table_args__ = {
         "mysql_engine": "InnoDB",
@@ -47,4 +47,8 @@ class ElasticJob(Base):
     elasticity_enabled = Column(Boolean)
 
     def to_dict(self):
-        return {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        return {
+            column.name: getattr(self, column.name)
+            for column in self.__table__.columns
+            if column.name not in ("created_at", "updated_at")
+        }

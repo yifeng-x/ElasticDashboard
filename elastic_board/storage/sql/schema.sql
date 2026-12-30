@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     platform_type VARCHAR(512) NULL,
     platform_task_id VARCHAR(512) NULL,
     elasticity_enabled BOOLEAN NULL,
-    lifecycle_observed_at BIGINT NULL
+    lifecycle_observed_at BIGINT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS elastic_events (
@@ -25,6 +27,8 @@ CREATE TABLE IF NOT EXISTS elastic_events (
     job_uid VARCHAR(512) COLLATE utf8mb4_bin NOT NULL,
     occurred_at BIGINT NOT NULL,
     payload LONGTEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
     UNIQUE KEY uq_elastic_event_id (event_id),
     KEY ix_elastic_event_job_time (job_uid, occurred_at, seq),
     CONSTRAINT fk_elastic_event_job FOREIGN KEY (job_uid) REFERENCES jobs(uid)
@@ -39,7 +43,8 @@ CREATE TABLE IF NOT EXISTS cluster_baselines (
     period_start BIGINT,
     period_end BIGINT,
     metrics_snapshot JSON,
-    created_at BIGINT,
     payload LONGTEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
     KEY ix_cluster_baselines_cluster (cluster)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

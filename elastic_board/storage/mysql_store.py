@@ -14,7 +14,6 @@
 """MySQL event ledger using a shared engine and isolated transactions."""
 
 import json
-import time
 from contextlib import contextmanager
 
 from sqlalchemy import select
@@ -154,7 +153,7 @@ class MySQLEventStore:
         if updates:
             with self.connect() as session:
                 session.connection().exec_driver_sql(
-                    "UPDATE jobs SET job_type='ElasticJob', platform_submitted_at=%s, platform_completed_at=%s, "
+                    "UPDATE jobs SET updated_at=UNIX_TIMESTAMP(), job_type='ElasticJob', platform_submitted_at=%s, platform_completed_at=%s, "
                     "queue_seconds=%s, resource_pool=COALESCE(%s,resource_pool) WHERE uid=%s",
                     [platform_times(*row) for row in updates],
                 )
@@ -192,7 +191,7 @@ class MySQLEventStore:
                                                        baseline_name=snapshot["name"], baseline_type=snapshot["kind"],
                                                        resource_pool=snapshot["resource_pool"], period_start=seconds(snapshot.get("start")),
                                                        period_end=seconds(snapshot.get("end")), metrics_snapshot=snapshot["metrics"],
-                                                       created_at=int(time.time()), payload=json.dumps(snapshot))
+                                                       payload=json.dumps(snapshot))
             session.execute(statement.on_duplicate_key_update(id=ClusterBaseline.id))
             return json.loads(session.get(ClusterBaseline, snapshot["id"]).payload)
 
@@ -208,9 +207,9 @@ class MySQLEventStore:
     def health(self):
         try:
             with self.connect() as session:
-                session.execute(select(ElasticJob.uid, ElasticJob.platform_submitted_at,
+                session.execute(select(ElasticJob.uid, ElasticJob.created_at, ElasticJob.updated_at, ElasticJob.platform_submitted_at,
                                        ElasticJob.platform_completed_at, ElasticJob.queue_seconds).limit(1)).all()
-                session.execute(select(ElasticEvent.seq).limit(1)).all()
-                session.execute(select(ClusterBaseline.id).limit(1)).all()
+                session.execute(select(ElasticEvent.seq, ElasticEvent.created_at, ElasticEvent.updated_at).limit(1)).all()
+                session.execute(select(ClusterBaseline.id, ClusterBaseline.created_at, ClusterBaseline.updated_at).limit(1)).all()
         except SQLAlchemyError as exc:
             logger.error("MySQL health check failed: %s", exc)

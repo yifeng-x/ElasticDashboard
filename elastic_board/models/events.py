@@ -20,10 +20,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects import mysql
 
-from .base import Base, identifier
+from .base import AuditTimestamps, Base, identifier
 
 
-class ElasticEvent(Base):
+class ElasticEvent(AuditTimestamps, Base):
     __tablename__ = "elastic_events"
     __table_args__ = (
         UniqueConstraint("event_id", name="uq_elastic_event_id"),

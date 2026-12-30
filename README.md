@@ -91,6 +91,8 @@ kubectl --context "$CTX" -n "$NS" port-forward service/elastic-board-api 18080:8
 
 ## Docker Compose
 
+已有库在其他迁移完成后、部署新版服务前执行 `elastic_board/storage/sql/migrate_audit_timestamps.sql`。三张表的 `created_at` 和 `updated_at` 均使用 BIGINT 存储 Unix 秒，由应用写入。迁移保留已有值，未知的历史时间留空。若现有列为 DATETIME 或 TIMESTAMP，需先核对时区并转换为 Unix 秒。
+
 在本目录操作。准备可访问的 MySQL 8 数据库。新库使用有建表权限的账号执行以下命令，已有库先核对表结构及 elastic_board/storage/sql/migrate_*.sql，按实际版本升级。运行账号需要 SELECT、INSERT 和 UPDATE 权限。
 
 ```bash

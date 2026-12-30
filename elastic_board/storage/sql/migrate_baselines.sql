@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS cluster_baselines (
     period_start BIGINT,
     period_end BIGINT,
     metrics_snapshot JSON,
-    created_at BIGINT,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
     payload LONGTEXT NOT NULL,
     KEY ix_cluster_baselines_cluster (cluster)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -51,7 +52,8 @@ INTO @missing FROM (
     SELECT 'period_start' AS name, 'BIGINT' AS definition UNION ALL
     SELECT 'period_end' AS name, 'BIGINT' AS definition UNION ALL
     SELECT 'metrics_snapshot' AS name, 'JSON' AS definition UNION ALL
-    SELECT 'created_at' AS name, 'BIGINT' AS definition
+    SELECT 'created_at' AS name, 'BIGINT' AS definition UNION ALL
+    SELECT 'updated_at' AS name, 'BIGINT' AS definition
 ) fields LEFT JOIN information_schema.columns c ON c.table_schema=DATABASE()
     AND c.table_name='cluster_baselines' AND c.column_name=fields.name
 WHERE c.column_name IS NULL;

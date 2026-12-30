@@ -20,10 +20,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects import mysql
 
-from .base import Base, identifier
+from .base import AuditTimestamps, Base, identifier
 
 
-class ClusterBaseline(Base):
+class ClusterBaseline(AuditTimestamps, Base):
     __tablename__ = "cluster_baselines"
     __table_args__ = (
         Index("ix_cluster_baselines_cluster", "cluster"),
@@ -37,5 +37,4 @@ class ClusterBaseline(Base):
     period_start = Column(BigInteger)
     period_end = Column(BigInteger)
     metrics_snapshot = Column(JSON)
-    created_at = Column(BigInteger)
     payload = Column(mysql.LONGTEXT(), nullable=False)
