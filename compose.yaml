@@ -1,7 +1,10 @@
 name: elastic-board-api
 services:
   backend:
-    build: .
+    build:
+      context: .
+      args:
+        ZA38_BASE_IMAGE: ${ZA38_BASE_IMAGE}
     env_file: .env
     environment:
       DLROVER_FILTER_OPTIONS_FILE: /app/filter-options.yaml

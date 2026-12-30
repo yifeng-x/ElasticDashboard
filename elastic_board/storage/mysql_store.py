@@ -25,8 +25,8 @@ from elastic_board.common.diagnostics import database_reason
 from elastic_board.common.errors import StoreUnavailable, ValidationError
 from elastic_board.common.log import logger
 from elastic_board.common.values import seconds, text
-from elastic_board.models import Base, ClusterBaseline, ElasticEvent, ElasticJob
-from elastic_board.storage.db import Database
+from elastic_board.models import ClusterBaseline, ElasticEvent, ElasticJob
+from elastic_board.storage.db import SessionFactory
 from elastic_board.storage.records import (
     advances_lifecycle,
     event_values,
@@ -45,33 +45,17 @@ def identity(value, name):
 
 
 class MySQLEventStore:
-    def __init__(self, database):
-        self.database = database
-
-    @classmethod
-    def from_env(cls, environ=None):
-        return cls(Database.from_env(environ))
+    def __init__(self, session_factory: SessionFactory):
+        self.session_factory = session_factory
 
     @contextmanager
     def connect(self):
         try:
-            with self.database.get_db_session() as session:
-                with session.begin():
-                    yield session
+            with self.session_factory() as session, session.begin():
+                yield session
         except (SQLAlchemyError, OSError) as exc:
             logger.error("MySQL failure, reason=%s.", database_reason(exc))
             # Session contexts roll back and return connections to the pool.
-            raise StoreUnavailable("MySQL is unavailable") from None
-
-    def close(self):
-        self.database.close()
-
-    def initialize(self):
-        """Explicit test/setup helper; never called on service startup."""
-        try:
-            Base.metadata.create_all(self.database.engine)
-        except (SQLAlchemyError, OSError) as exc:
-            logger.error("MySQL failure, reason=%s.", database_reason(exc))
             raise StoreUnavailable("MySQL is unavailable") from None
 
     @staticmethod

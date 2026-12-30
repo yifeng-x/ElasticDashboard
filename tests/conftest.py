@@ -2,50 +2,75 @@
 
 import os
 import uuid
-from contextlib import closing
+from contextlib import contextmanager
 
 import pytest
+from sqlalchemy import URL, create_engine
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from elastic_board.common.config import MySQLSettings, Settings, get_settings
-from elastic_board.storage.db import Database
+from elastic_board.common.config import Settings, get_settings
+from elastic_board.models import Base
 from elastic_board.storage.mysql_store import MySQLEventStore
 
 
 @pytest.fixture(autouse=True)
 def isolated_settings(monkeypatch, tmp_path):
     # Never use a developer's .env for an integration test.
-    for model in (Settings, MySQLSettings):
-        monkeypatch.setitem(model.model_config, "env_file", tmp_path / ".env")
+    monkeypatch.setitem(Settings.model_config, "env_file", tmp_path / ".env")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
 
 
+@contextmanager
+def _test_engine(url):
+    ca = os.getenv("DLROVER_MYSQL_SSL_CA")
+    args = {"ssl_ca": ca, "ssl_verify_cert": True, "ssl_verify_identity": True} if ca else {}
+    engine = create_engine(url, connect_args=args, hide_parameters=True)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture
-def store(monkeypatch):
+def mysql_engine():
     if os.getenv("DLROVER_TEST_MYSQL") != "1":
         pytest.skip("Set DLROVER_TEST_MYSQL=1 and DLROVER_MYSQL_* for MySQL tests")
 
+    url = URL.create(
+        "mysql+pymysql",
+        username=os.environ["DLROVER_MYSQL_USER"],
+        password=os.environ["DLROVER_MYSQL_PASSWORD"],
+        host=os.environ["DLROVER_MYSQL_HOST"],
+        port=int(os.getenv("DLROVER_MYSQL_PORT", "3306")),
+        database=os.environ["DLROVER_MYSQL_DATABASE"],
+        query={"charset": "utf8mb4"},
+    )
     name = "elastic_board_test_" + uuid.uuid4().hex
-    with closing(Database.from_env()) as admin:
-        with admin.engine.begin() as conn:
+    with _test_engine(url) as admin:
+        with admin.begin() as conn:
             conn.execute(CreateSchema(name))
         try:
-            monkeypatch.setenv("DLROVER_MYSQL_DATABASE", name)
-            with closing(MySQLEventStore.from_env()) as instance:
-                instance.initialize()
-                yield instance
+            with _test_engine(url.set(database=name)) as engine:
+                Base.metadata.create_all(engine)
+                yield engine
         finally:
-            with admin.engine.begin() as conn:
+            with admin.begin() as conn:
                 conn.execute(DropSchema(name))
 
 
 @pytest.fixture
-def second_store(store):
+def store(mysql_engine):
+    return MySQLEventStore(sessionmaker(mysql_engine, autoflush=False))
+
+
+@pytest.fixture
+def second_store(mysql_engine):
     """Use a separate connection pool against the same disposable database."""
-    with closing(MySQLEventStore.from_env()) as instance:
-        yield instance
+    with _test_engine(mysql_engine.url) as engine:
+        yield MySQLEventStore(sessionmaker(engine, autoflush=False))
 
 
 @pytest.fixture
@@ -54,7 +79,6 @@ def serve():
     import socket
     import threading
     import time
-    from contextlib import contextmanager
 
     import uvicorn
 

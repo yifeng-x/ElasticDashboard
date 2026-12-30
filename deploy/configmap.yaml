@@ -3,9 +3,6 @@ kind: ConfigMap
 metadata:
   name: elastic-board-api
 data:
-  DLROVER_MYSQL_HOST: mysql.example.com
-  DLROVER_MYSQL_PORT: "3306"
-  DLROVER_MYSQL_DATABASE: dlrover_dashboard
   DLROVER_LOW_CODE_BASE_URL: https://training.example.com
   DLROVER_PROMETHEUS_URL: https://metrics.example.com
   # The hosting cluster is not the training cluster.

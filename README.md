@@ -23,15 +23,18 @@
 | storage | MySQL 连接、读写、记录校验与序列化及 sql/ 脚本 |
 | common | 共享异常、日志、筛选配置、数值及文本校验、时间转换和错误诊断 |
 
-路由通过 service 访问数据，API 层不直接调用存储实例。基线保存由 service 重新计算快照并校验预览 ID，路由负责将冲突映射为 HTTP 409。新增平台接入放在 integrations，业务流程由 service 编排。domain 不访问数据库或网络。存储仅支持 MySQL 8，启动时通过 MySQLEventStore.from_env() 读取连接配置，缺少必需参数会直接报错。
+路由通过 service 访问数据，API 层不直接调用存储实例。基线保存由 service 重新计算快照并校验预览 ID，路由负责将冲突映射为 HTTP 409。新增平台接入放在 integrations，业务流程由 service 编排。domain 不访问数据库或网络。存储仅支持 MySQL 8，使用 ZA38 的同步数据源 ds1。
 
 ### 配置加载顺序
 
 `elastic_board/common/config.py` 使用 pydantic-settings。优先级从高到低为构造参数、进程环境变量、当前工作目录下的 UTF-8 `.env`、字段默认值。只读取声明的配置项，`.env` 仅作模板。`API_BIND` 用于 Compose 的端口映射，Python 监听地址由 `--host` 和 `--port` 指定。
 
-`get_settings()` 在进程内复用平台配置。`MySQLSettings` 在初始化连接池时读取 `DLROVER_MYSQL_*`，默认端口为 3306。密码和 Prometheus 令牌使用 SecretStr。修改环境变量或 `.env` 后重启进程。筛选项 YAML 文件内容仍按请求读取，支持 ConfigMap 更新。
+运行前请从内部环境安装提供 `from za38 import get_db_session` 的框架包，按 ZA38 规范在 `.env` 配置 MySQL 8 数据源 `ds1`。框架负责凭证、TLS、连接池和会话释放。请核对连接超时、锁等待、utf8mb4 和证书校验设置。看板在每次存储操作时进入独立会话，通过 `session.begin()` 提交或回滚。后台同步使用相同方式。生产服务不再解析 `DLROVER_MYSQL_*`。
 
-测试时可调用 `Settings.from_env(mapping)` 或 `MySQLSettings.from_env(mapping)`，只使用传入的环境变量字典和模型默认值，缺失凭证不会从其他来源补齐。
+容器构建前将 `ZA38_BASE_IMAGE` 设为已安装该内部包、提供 Python 和 pip 的基础镜像地址并导出。Kubernetes 通过 `elastic-board-api-credentials` Secret 注入完整的 ds1 配置，键名以内部框架为准。若框架仅支持文件，请将配置挂载至 `/app/.env`。
+
+`get_settings()` 在进程内复用平台配置。修改环境变量或 `.env` 后重启进程。筛选项 YAML 文件内容仍按请求读取。测试可用 `Settings.from_env(mapping)` 隔离配置。
+
 
 上报模型保留 Master 扩展字段，写入时使用 `model_dump(exclude_unset=True)` 区分未上报和显式 null。业务规则仍由 service 和 storage 校验。可在本地通过 `python -c "from elastic_board.api.server import app; print(app.openapi()['paths'].keys())"` 查看路由。
 
@@ -46,7 +49,7 @@ python main.py --host 0.0.0.0 --port 8080
 uvicorn main:app --host 0.0.0.0 --port 8080 --lifespan on --no-access-log
 ```
 
-应用在启动时初始化 MySQL 连接池、可选的 Prometheus 客户端和任务同步器，退出时先等待同步器结束再关闭连接池。保留 ASGI lifespan。每个实例默认运行一个 worker，任务同步状态保存在进程内。同步数据库和外部 HTTP 查询在线程池中执行。
+应用在启动时加载 ZA38 会话适配器、可选的 Prometheus 客户端和任务同步器，退出时等待同步器结束，连接池由框架管理。保留 ASGI lifespan。每个实例默认运行一个 worker，任务同步状态保存在进程内。同步数据库和外部 HTTP 查询在线程池中执行。
 
 `GET /healthz` 检查进程，`GET /readyz` 检查数据库表是否可读。原有 `/api/v1/elastic/` 接口保持不变。POST 接受带 Content-Length 的 JSON 请求，最大 1 MiB，读取超时 5 秒。默认关闭公开的 OpenAPI 和文档路由，用户和上报端鉴权由网关负责。
 
@@ -58,11 +61,11 @@ uvicorn main:app --host 0.0.0.0 --port 8080 --lifespan on --no-access-log
 CTX=target-api
 NS=elastic-board
 IMAGE=registry.example.com/elastic-board-api:0.1.0
-docker build -t "$IMAGE" .
+docker build --build-arg ZA38_BASE_IMAGE -t "$IMAGE" .
 docker push "$IMAGE"
 ```
 
-1. 准备独立 MySQL 8 数据库。新库执行下方初始化命令，已有库先核对迁移版本。更新 deploy/configmap.yaml 中的数据库、低开平台、Prometheus 和筛选集群。确保后端 Pod 可访问这些地址。保持 DLROVER_CLUSTER 为空，避免对宿主集群执行训练作业对账。
+1. 准备独立 MySQL 8 数据库。新库执行下方初始化命令，已有库先核对迁移版本。更新 deploy/configmap.yaml 中的低开平台、Prometheus 和筛选集群。确保后端 Pod 可访问这些地址。保持 DLROVER_CLUSTER 为空，避免对宿主集群执行训练作业对账。
 2. 通过平台密钥管理创建同命名空间的 Secret `elastic-board-api-credentials`，键名见 examples/secret.env.example。也可以在本地用以下命令首次创建，填写真实值后再运行最后一行。不要提交 secret.env。
 
 ```bash
@@ -92,7 +95,7 @@ kubectl --context "$CTX" -n "$NS" port-forward service/elastic-board-api 18080:8
 
 ```bash
 mysql -h DB_HOST -u DB_ADMIN -p dlrover_dashboard < elastic_board/storage/sql/schema.sql
-cp .env .env
+# 按 ZA38 规范配置 .env
 ```
 
 填写 .env 中的数据库凭证、原训练平台 API 和监控地址。修改 filter-options.yaml，集群名需要与 Master 上报值一致。容器内的 localhost 指向容器自身。生产环境通过平台密钥服务注入凭证。
@@ -111,7 +114,7 @@ API_BIND 默认为 127.0.0.1:8080。跨主机部署时通过宿主机网关将�
 ## 单独构建镜像
 
 ```bash
-docker build -t elastic-board-api:local .
+docker build --build-arg ZA38_BASE_IMAGE -t elastic-board-api:local .
 docker run --rm --env-file .env -p 127.0.0.1:8080:8080 \
   -v "$PWD/filter-options.yaml:/etc/dlrover/dashboard/filter-options.yaml:ro" elastic-board-api:local
 ```
@@ -121,7 +124,7 @@ docker run --rm --env-file .env -p 127.0.0.1:8080:8080 \
 使用 Python 3.10+ 和系统时区数据库。以下命令在 backend 目录执行。本地运行可先复制模板，编辑实际的数据库凭证和平台地址。已有环境变量时可跳过复制。请勿提交 `.env`。
 
 ```bash
-cp -n .env .env
+# 按 ZA38 规范配置 .env
 # 编辑 .env 后继续
 python3 -m venv .venv
 . .venv/bin/activate

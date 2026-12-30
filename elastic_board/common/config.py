@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_HOST = "0.0.0.0"
@@ -42,16 +42,6 @@ class EnvironmentSettings(BaseSettings):
             if (key := prefix + field.upper()) in environ
         }
         return IsolatedSettings(_env_file=None, **values)
-
-
-class MySQLSettings(EnvironmentSettings):
-    model_config = SettingsConfigDict(env_prefix="DLROVER_MYSQL_")
-    host: str = Field(min_length=1)
-    user: str = Field(min_length=1)
-    password: SecretStr = Field(min_length=1)
-    database: str = Field(min_length=1)
-    port: int = Field(default=3306, ge=1, le=65535)
-    ssl_ca: str | None = None
 
 
 class Settings(EnvironmentSettings):

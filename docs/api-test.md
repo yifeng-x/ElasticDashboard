@@ -18,9 +18,9 @@ export DLROVER_MYSQL_HOST=127.0.0.1 DLROVER_MYSQL_PORT=3306
 export DLROVER_MYSQL_DATABASE=board_test DLROVER_MYSQL_USER=board_test
 mysql -h "$DLROVER_MYSQL_HOST" -P "$DLROVER_MYSQL_PORT" -u "$DLROVER_MYSQL_USER" -p \
   "$DLROVER_MYSQL_DATABASE" < elastic_board/storage/sql/schema.sql
-read -rsp 'MySQL password: ' DLROVER_MYSQL_PASSWORD
-export DLROVER_MYSQL_PASSWORD
 ```
+
+上述变量用于 MySQL 命令行。启动服务前请安装内部 ZA38 包，按框架规范在 .env 中将 ds1 指向同一测试库。
 
 在同一终端配置内置低开平台模拟接口和 GPU 模拟数据。`board-demo` 用于基线和同步，`board-master` 用于上报。保持 `DLROVER_CLUSTER` 为空以避免 Kubernetes 本地对账。回调地址必须从后端进程可达。
 

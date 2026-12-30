@@ -13,76 +13,62 @@
 
 """Set DLROVER_TEST_MYSQL=1 and DLROVER_MYSQL_* for real MySQL integration."""
 
+import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import OperationalError, TimeoutError
+from sqlalchemy.orm import sessionmaker
 
+from elastic_board.bootstrap import runtime
 from elastic_board.common.errors import StoreUnavailable
 from elastic_board.models import (
     ClusterBaseline,
     ElasticEvent,
     ElasticJob,
 )
-from elastic_board.storage.db import Database
 from elastic_board.storage.mysql_store import MySQLEventStore
 
 
-def config(**changes):
-    return dict(
-        DLROVER_MYSQL_HOST="db",
-        DLROVER_MYSQL_DATABASE="elastic_test",
-        DLROVER_MYSQL_USER="test",
-        DLROVER_MYSQL_PASSWORD="test-only",
-        **changes,
-    )
+def test_runtime_uses_framework_factory_and_isolates_transactions(monkeypatch):
+    engine = create_engine("sqlite://")
+    factory = MagicMock(wraps=sessionmaker(engine))
+    closed = []
 
+    def get_db_session(ds_name="ds1"):
+        assert ds_name == "ds1"
+        with factory() as session:
+            try:
+                yield session
+            except Exception:
+                session.rollback()
+                raise
+            finally:
+                closed.append(session)
 
-def test_mysql_configuration_requires_credentials_and_verifies_tls(
-    monkeypatch,
-):
-    create = MagicMock()
-    monkeypatch.setattr("elastic_board.storage.db.create_engine", create)
-    secret = "test@:/?#only"
-    env = config(DLROVER_MYSQL_SSL_CA="/ca.crt")
-    env["DLROVER_MYSQL_PASSWORD"] = secret
-    database = Database.from_env(env)
-    url = create.call_args.args[0]
-    options = create.call_args.kwargs
-    assert url.password == secret
-    assert secret not in str(url)
-    assert options["pool_size"] == 20
-    assert options["max_overflow"] == 10
-    assert options["pool_timeout"] == 3
-    assert options["pool_recycle"] == 200
-    assert options["pool_pre_ping"] is True
-    assert options["hide_parameters"] is True
-    assert options["connect_args"]["ssl_verify_identity"] is True
-    assert options["connect_args"]["ssl_verify_cert"] is True
-    assert options["connect_args"]["connect_timeout"] == 3
-    assert database.session_factory.kw["autoflush"] is False
-    with pytest.raises(ValueError, match="PASSWORD"):
-        Database.from_env(
-            {"DLROVER_MYSQL_HOST": "db", "DLROVER_MYSQL_USER": "u"}
-        )
-    with pytest.raises(ValueError, match="port"):
-        Database.from_env(config(DLROVER_MYSQL_PORT="99999"))
-
-
-def test_mysql_engine_is_lazy_and_does_not_connect_at_startup(monkeypatch):
-    import pymysql
-
-    connect = MagicMock(side_effect=AssertionError("Unexpected startup I/O"))
-    monkeypatch.setattr(pymysql, "connect", connect)
-    store = MySQLEventStore.from_env(config())
+    monkeypatch.setitem(sys.modules, "za38", MagicMock(get_db_session=get_db_session))
     try:
-        assert store.database.engine.pool.checkedout() == 0
-        connect.assert_not_called()
+        with runtime() as (service, sync):
+            factory.assert_not_called()
+            assert sync.store is service.store
+            with service.store.connect() as first:
+                first.execute(text("CREATE TABLE records (uid INTEGER PRIMARY KEY)"))
+                first.execute(text("INSERT INTO records VALUES (1)"))
+            with pytest.raises(ValueError), sync.store.connect() as second:
+                assert second is not first
+                second.execute(text("INSERT INTO records VALUES (2)"))
+                raise ValueError("rollback")
+            with service.store.connect() as third:
+                assert third.scalars(text("SELECT uid FROM records")).all() == [1]
+            assert factory.call_count == 3
+            assert closed == [first, second, third]
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM records")) == 1
     finally:
-        store.close()
+        engine.dispose()
 
 
 @pytest.mark.parametrize(
@@ -92,45 +78,33 @@ def test_mysql_engine_is_lazy_and_does_not_connect_at_startup(monkeypatch):
         TimeoutError("pool exhausted"),
     ],
 )
-def test_mysql_unavailable_is_sanitized(monkeypatch, failure):
-    database = Database.from_env(config())
-    store = MySQLEventStore(database)
-    monkeypatch.setattr(
-        database.engine, "connect", MagicMock(side_effect=failure)
-    )
+def test_mysql_unavailable_is_sanitized(failure):
+    store = MySQLEventStore(MagicMock(side_effect=failure))
     with pytest.raises(StoreUnavailable) as error:
         store.health()
     assert str(error.value) == "MySQL is unavailable"
     assert error.value.__suppress_context__
-    store.close()
 
 
-def test_transactions_rollback_and_return_connections_to_pool(store):
-    database = store.database
-    database.engine.dispose()
+def test_transactions_rollback_and_return_connections_to_pool(store, mysql_engine):
+    mysql_engine.dispose()
     opened = []
-    event.listen(database.engine, "connect", lambda *args: opened.append(1))
+    event.listen(mysql_engine, "connect", lambda *args: opened.append(1))
     with store.connect() as session:
         session.execute(
             text("CREATE TABLE records (uid INTEGER PRIMARY KEY)")
         )
     with store.connect() as session:
         session.execute(text("INSERT INTO records VALUES (1)"))
-    with pytest.raises(ValueError):
-        with store.connect() as session:
-            session.execute(text("INSERT INTO records VALUES (2)"))
-            raise ValueError("Conflicting event_id")
+    with pytest.raises(ValueError), store.connect() as session:
+        session.execute(text("INSERT INTO records VALUES (2)"))
+        raise ValueError("Conflicting event_id")
     with store.connect() as session:
         assert session.execute(
             text("SELECT uid FROM records")
         ).scalars().all() == [1]
     assert len(opened) == 1
-    assert database.engine.pool.checkedout() == 0
-
-
-def test_rejects_non_mysql_connections():
-    with pytest.raises(ValueError, match="requires MySQL"):
-        Database("postgresql://localhost/test")
+    assert mysql_engine.pool.checkedout() == 0
 
 
 @pytest.fixture
@@ -249,7 +223,7 @@ def test_orm_models_compile_to_existing_mysql_schema():
     assert "FOR UPDATE" in query
 
 
-def test_orm_round_trip_updates_ordering_and_rollback(store):
+def test_orm_round_trip_updates_ordering_and_rollback(store, mysql_engine):
     store.health()
     job = dict(
         job_uid="job", job_name="中文训练", cluster="c", namespace="n"
@@ -291,7 +265,7 @@ def test_orm_round_trip_updates_ordering_and_rollback(store):
     with pytest.raises(ValueError, match="Prometheus"):
         store.append(dict(record(job, "gpu"), event_type="gpu_sample"))
     assert len(store.read("job")[1]) == 2
-    assert store.database.engine.pool.checkedout() == 0
+    assert mysql_engine.pool.checkedout() == 0
 
 
 def test_mysql_baseline_snapshot_round_trip(store):

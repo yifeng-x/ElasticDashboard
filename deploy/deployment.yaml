@@ -39,21 +39,6 @@ spec:
               mountPath: /etc/dlrover/dashboard
               readOnly: true
           env:
-            - name: DLROVER_MYSQL_HOST
-              valueFrom:
-                configMapKeyRef:
-                  name: elastic-board-api
-                  key: DLROVER_MYSQL_HOST
-            - name: DLROVER_MYSQL_PORT
-              valueFrom:
-                configMapKeyRef:
-                  name: elastic-board-api
-                  key: DLROVER_MYSQL_PORT
-            - name: DLROVER_MYSQL_DATABASE
-              valueFrom:
-                configMapKeyRef:
-                  name: elastic-board-api
-                  key: DLROVER_MYSQL_DATABASE
             - name: DLROVER_LOW_CODE_BASE_URL
               valueFrom:
                 configMapKeyRef:
